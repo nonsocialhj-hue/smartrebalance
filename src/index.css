@@ -1,0 +1,79 @@
+/*
+  VOICE   calmo, preciso — mesa de operações de um jornal financeiro
+  IDEA    a ficha de balanceamento: cada posição contra a sua faixa de tolerância
+  PICTURE barras de peso com a banda alvo desenhada; 80/20 como uma régua
+  COLOUR  céu #4fb3e8 no topo, tinta #10223a, laranja #ff7a1a para o que pede ação; noite #0b1726
+  TYPE    Outfit 600 para números e títulos, Inter para texto
+*/
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg: 255 255 255;
+  --surface: 255 255 255;
+  --line: 222 229 238;
+  --ink: 16 34 58;
+  --muted: 82 100 124;
+  --sky: 79 179 232;
+  --band: 79 179 232;
+  --band-ink: 16 34 58;
+  --accent: 255 122 26;
+  --gain: 21 140 74;
+  --loss: 214 48 49;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: 11 23 38;
+    --surface: 17 33 52;
+    --line: 36 56 82;
+    --ink: 230 238 247;
+    --muted: 150 168 192;
+    --sky: 104 193 240;
+    --band: 15 52 86;
+    --band-ink: 230 238 247;
+    --accent: 255 138 51;
+    --gain: 74 200 120;
+    --loss: 248 106 106;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: 11 23 38;
+  --surface: 17 33 52;
+  --line: 36 56 82;
+  --ink: 230 238 247;
+  --muted: 150 168 192;
+  --sky: 104 193 240;
+  --band: 15 52 86;
+  --band-ink: 230 238 247;
+  --accent: 255 138 51;
+  --gain: 74 200 120;
+  --loss: 248 106 106;
+}
+
+* { min-width: 0; }
+html { scroll-padding-top: 72px; }
+body {
+  margin: 0;
+  background: rgb(var(--bg));
+  color: rgb(var(--ink));
+  font: 16px/1.55 Inter, system-ui, sans-serif;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tnum { font-variant-numeric: tabular-nums; }
+.focus-ring:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid rgb(var(--accent));
+  outline-offset: 2px;
+}
+input, select, textarea { font-size: 16px; }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.pop { animation: pop .18s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.recharts-tooltip-wrapper { outline: none; }
