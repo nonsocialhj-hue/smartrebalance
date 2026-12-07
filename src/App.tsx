@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { FlaskConical, RotateCcw } from 'lucide-react';
 import type { Transaction } from './types';
 import { usePortfolio, type Result } from './hooks/usePortfolio';
-import { applyAllSuggestions, applyBuy, applyCashMovement, applySell, setPrices, simulateChange, undoSimulation } from './engine/portfolio';
+import { applyAllSuggestions, applyBuy, applyCashMovement, applySell, setPrices, setTokenPrices, simulateChange, undoSimulation } from './engine/portfolio';
 import { normalizeTargets } from './engine/rebalance';
 import { adjustCash, adjustPosition, deleteTransaction, editTransaction } from './engine/ledger';
 import { createEmptyState, createSampleState } from './data/seed';
@@ -17,6 +17,9 @@ import { RegisterModal, type RegisterHandlers, type RegisterPreset } from './com
 import { EditTransactionModal } from './components/EditTransactionModal';
 import { SettingsModal, type SettingsHandlers } from './components/SettingsModal';
 import { PriceModal } from './components/PriceModal';
+import { PoolsSection } from './components/PoolsSection';
+import { PoolModal, type PoolAction, type PoolHandlers } from './components/PoolModal';
+import { createPool, deletePool, editPool, poolDeposit, poolFees, poolSync, poolWithdraw, setPendingFees } from './engine/pools';
 import { Button, ConfirmDialog, ToastProvider, useToast } from './components/ui';
 
 function Shell() {
@@ -27,6 +30,17 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [pricesOpen, setPricesOpen] = useState(false);
+  const [poolAction, setPoolAction] = useState<{ action: PoolAction; poolId: string | null } | null>(null);
+  const poolHandlers: PoolHandlers = {
+    create: (input, first, funding) => quietMsg(run((s) => createPool(s, input, first, funding)), 'Pool cadastrada.'),
+    deposit: (id, x, funding) => quietMsg(run((s) => poolDeposit(s, id, x, funding)), 'Liquidez adicionada.'),
+    withdraw: (id, k, x, dest) => quietMsg(run((s) => poolWithdraw(s, id, k, x, dest)), k >= 100 ? 'Pool retirada e encerrada.' : 'Retirada salva.'),
+    fees: (id, x, flow) => quietMsg(run((s) => poolFees(s, id, x, flow)), 'Taxas registradas.'),
+    sync: (id, x) => quietMsg(run((s) => poolSync(s, id, x)), 'Pool conferida e recalibrada.'),
+    pending: (id, v) => quietMsg(run((s) => setPendingFees(s, id, v)), 'Taxas pendentes atualizadas.'),
+    edit: (id, patch) => quietMsg(run((s) => editPool(s, id, patch)), 'Pool atualizada.'),
+    remove: (id) => quietMsg(run((s) => deletePool(s, id)), 'Pool excluída.'),
+  };
 
   const report = useCallback(
     (res: Result, okMsg: string) => {
@@ -36,6 +50,11 @@ function Shell() {
     },
     [toast],
   );
+
+  function quietMsg(res: Result, okMsg: string) {
+    if (res.ok) toast('ok', okMsg);
+    return res;
+  }
 
   const refresh = async () => {
     const res = await syncPrices(true);
@@ -102,6 +121,7 @@ function Shell() {
         <div className="px-[max(4vw,16px)] pt-2">
           <div className="mx-auto grid max-w-[1280px] items-start gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
             <ActionPanel
+              onPool={(id) => document.getElementById(`pool-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
               summary={summary}
               settings={state.settings}
               onDo={(s) => setRegister({ tab: s.action === 'SELL' ? 'SELL' : 'BUY', assetId: s.assetId, amountUsd: s.amountUsd })}
@@ -136,18 +156,34 @@ function Shell() {
             onTakeProfit={(id, amount) => setRegister({ tab: 'SELL', assetId: id, amountUsd: amount })}
             onNormalize={() => report(run((s) => ({ ...s, assets: normalizeTargets(s.assets, s.settings.cashTarget) })), 'Metas ajustadas para somar 100%.')}
           />
-          <TransactionHistory transactions={state.transactions} onEdit={setEditing} />
+          <PoolsSection pools={summary.pools} onAction={(action, poolId) => setPoolAction({ action, poolId: poolId ?? null })} />
+          <TransactionHistory transactions={state.transactions} pools={state.pools} onEdit={setEditing} />
         </div>
       </main>
 
       <RegisterModal preset={register} onClose={() => setRegister(null)} state={state} handlers={registerHandlers} />
+      <PoolModal action={poolAction?.action ?? null} poolId={poolAction?.poolId ?? null} state={state} h={poolHandlers} onClose={() => setPoolAction(null)} />
       <EditTransactionModal
+        pools={state.pools}
         tx={editing}
         onClose={() => setEditing(null)}
         onSave={(id, patch) => quiet(run((s) => editTransaction(s, id, patch)), 'Alteração salva. Carteira recalculada.')}
         onDelete={(id) => quiet(run((s) => deleteTransaction(s, id)), 'Registro excluído. Carteira recalculada.')}
       />
-      <PriceModal open={pricesOpen} onClose={() => setPricesOpen(false)} state={state} onSave={savePrices} onFetch={refresh} />
+      <PriceModal
+        open={pricesOpen}
+        onClose={() => setPricesOpen(false)}
+        state={state}
+        onSave={savePrices}
+        onSaveTokens={(list) =>
+          list.length > 0 &&
+          report(
+            run((s) => setTokenPrices(s, list.map((x) => ({ ...x, at: new Date().toISOString() })), 'MANUAL')),
+            'Cotações dos tokens das pools atualizadas.',
+          )
+        }
+        onFetch={refresh}
+      />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} state={state} h={settingsHandlers} />
 
       <ConfirmDialog

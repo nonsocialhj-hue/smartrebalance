@@ -44,6 +44,11 @@ export function SummaryCard({ summary, settings, onFixCash }: { summary: Portfol
             {pct(summary.assetsWeight)}
             {floor ? ' da carteira' : ` · meta ${Math.round(aT)}%`}
           </div>
+          {summary.poolsValue > 0 && (
+            <div className="tnum mt-1 text-[12px] font-medium text-ink">
+              inclui <span className="num">{usd(summary.poolsValue)}</span> em pools
+            </div>
+          )}
         </div>
         <div className={`rounded-xl p-3 ${summary.cash.outOfBand ? 'bg-accent/15' : 'bg-ink/[0.04]'}`}>
           <div className="flex items-center justify-between text-[13px] text-muted">

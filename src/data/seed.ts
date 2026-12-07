@@ -1,4 +1,6 @@
 import type { Asset, PortfolioState, Settings, Transaction } from '../types';
+import { createPool, poolFees, setPendingFees } from '../engine/pools';
+import { amountsFromLiquidity } from '../engine/poolMath';
 
 export const DEFAULT_SETTINGS: Settings = {
   strategy: 'CASH_FLOOR',
@@ -106,15 +108,39 @@ export function createSampleState(): PortfolioState {
     })),
   ];
 
-  return {
+  const base: PortfolioState = {
     version: 1,
     assets,
     cash: { symbol: 'USDC', amount: 2000 },
     transactions: transactions.reverse(),
+    pools: [],
+    tokenPrices: {},
     settings: { ...DEFAULT_SETTINGS },
     priceStatus: { state: 'idle', message: null, last_success_at: null },
     simulation: null,
   };
+
+  // Pool de exemplo: SOL/USDC na Orca, range 160–240, aberta há 20 dias com dinheiro novo.
+  const one = amountsFromLiquidity(1, 180, 160, 240);
+  let st = createPool(
+    base,
+    {
+      protocol: 'ORCA',
+      network: 'SOLANA',
+      tokenA: { symbol: 'SOL', provider_id: 'solana' },
+      tokenB: { symbol: 'USDC', provider_id: 'usd-coin' },
+      range_lower: 160,
+      range_upper: 240,
+      fee_tier: 0.04,
+      note: 'Exemplo',
+    },
+    { amount_a: 4, amount_b: (4 * one.b) / one.a, price_a: 180, price_b: 1, date: daysAgo(20), note: 'Pool de exemplo' },
+    'DEPOSIT',
+  );
+  const poolId = st.pools[0].id;
+  st = poolFees(st, poolId, { amount_a: 0.05, amount_b: 9.5, price_a: 188, price_b: 1, date: daysAgo(8) }, 'CASH');
+  st = setPendingFees(st, poolId, 6.4);
+  return st;
 }
 
 /** Estado vazio para começar do zero (mantém as configurações padrão 80/20). */
@@ -124,6 +150,8 @@ export function createEmptyState(): PortfolioState {
     assets: [],
     cash: { symbol: 'USDC', amount: 0 },
     transactions: [],
+    pools: [],
+    tokenPrices: {},
     settings: { ...DEFAULT_SETTINGS },
     priceStatus: { state: 'idle', message: null, last_success_at: null },
     simulation: null,

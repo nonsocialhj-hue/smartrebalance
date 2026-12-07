@@ -125,6 +125,17 @@ export function applySell(state: PortfolioState, input: SellInput): PortfolioSta
   }
   const quantity = input.quantity > asset.quantity && asset.quantity > 0 && input.quantity - asset.quantity < 1e-9 ? asset.quantity : input.quantity;
   const total = quantity * input.price;
+  const sellTx = tx({
+    date,
+    type: 'SELL',
+    origin: input.origin ?? 'MANUAL',
+    asset_symbol: asset.symbol,
+    quantity,
+    price: input.price,
+    total_usd: total,
+    realized_pnl: null,
+    note: input.note,
+  });
   const added: Transaction[] = [];
   if (input.destination === 'WITHDRAW') {
     added.push(
@@ -138,22 +149,11 @@ export function applySell(state: PortfolioState, input: SellInput): PortfolioSta
         total_usd: total,
         realized_pnl: null,
         note: `Retirada do valor da venda de ${asset.symbol}`,
+        linked_id: sellTx.id,
       }),
     );
   }
-  added.push(
-    tx({
-      date,
-      type: 'SELL',
-      origin: input.origin ?? 'MANUAL',
-      asset_symbol: asset.symbol,
-      quantity,
-      price: input.price,
-      total_usd: total,
-      realized_pnl: null,
-      note: input.note,
-    }),
-  );
+  added.push(sellTx);
   return replay({ ...state, transactions: [...added, ...state.transactions] });
 }
 
@@ -237,6 +237,13 @@ export function setPrices(
       return u && u.price > 0 ? { ...a, price: u.price, price_updated_at: u.at, price_source: source } : a;
     }),
   };
+}
+
+/** Cotações de tokens que só aparecem em pools. */
+export function setTokenPrices(state: PortfolioState, updates: { providerId: string; price: number; at: string }[], source: PriceSource): PortfolioState {
+  const tokenPrices = { ...(state.tokenPrices ?? {}) };
+  for (const u of updates) if (u.price > 0) tokenPrices[u.providerId.toLowerCase()] = { price: u.price, updated_at: u.at, source };
+  return { ...state, tokenPrices };
 }
 
 /** Aplica variação % no preço de um ativo (ou de todos), guardando os preços originais para desfazer. */

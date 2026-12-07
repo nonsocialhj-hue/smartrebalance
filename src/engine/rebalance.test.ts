@@ -16,7 +16,7 @@ describe('motor de rebalanceamento', () => {
   it('patrimônio = Σ(qtd × preço) + caixa', () => {
     const st = targetsMode(createSampleState());
     const s = summarize(st);
-    const manual = st.assets.reduce((t, a) => t + a.quantity * a.price, 0) + st.cash.amount;
+    const manual = st.assets.reduce((t, a) => t + a.quantity * a.price, 0) + st.cash.amount + s.poolsValue;
     expect(s.totalEquity).toBeCloseTo(manual, 6);
   });
 

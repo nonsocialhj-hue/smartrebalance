@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, CheckCircle2, PiggyBank, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2, PiggyBank, Wallet } from 'lucide-react';
 import type { PortfolioSummary, Settings, Suggestion } from '../types';
 import { pct, qty, usd } from '../utils/format';
 import { Button } from './ui';
@@ -9,7 +9,9 @@ export function ActionPanel({
   settings,
   onDo,
   onApplyAll,
+  onPool,
 }: {
+  onPool: (poolId: string) => void;
   summary: PortfolioSummary;
   settings: Settings;
   onDo: (s: Suggestion) => void;
@@ -22,6 +24,7 @@ export function ActionPanel({
   const doable = actions.filter((s) => s.amountUsd > 0);
   const empty = summary.totalEquity <= 0;
   const floor = settings.strategy === 'CASH_FLOOR';
+  const poolAlerts = summary.pools.filter((p) => p.pool.status === 'OPEN' && (p.status === 'ABOVE' || p.status === 'BELOW' || p.nearEdge));
   const projectedCash = summary.cash.amount + doable.reduce((t, s) => t + (s.action === 'SELL' ? s.amountUsd : -s.amountUsd), 0);
   const projectedPct = summary.totalEquity > 0 ? (projectedCash / summary.totalEquity) * 100 : 0;
 
@@ -49,7 +52,7 @@ export function ActionPanel({
         <div className="mt-5 rounded-xl border border-dashed border-line p-6 text-[15px] text-muted">
           Sua carteira está vazia. Use <b className="text-ink">Registrar</b> para lançar seu caixa e suas compras.
         </div>
-      ) : actions.length === 0 ? (
+      ) : actions.length === 0 && poolAlerts.length === 0 ? (
         <div className="mt-5 flex items-center gap-3 rounded-xl bg-gain/10 p-5">
           <CheckCircle2 className="shrink-0 text-gain" size={28} />
           <div>
@@ -64,6 +67,32 @@ export function ActionPanel({
           {actions.map((s) => (
             <ActionRow key={s.assetId} s={s} cashTarget={settings.cashTarget} onDo={() => onDo(s)} />
           ))}
+        </ul>
+      )}
+
+      {!empty && poolAlerts.length > 0 && (
+        <ul className="mt-3 grid gap-2">
+          {poolAlerts.map((p) => {
+            const out = p.status === 'ABOVE' || p.status === 'BELOW';
+            return (
+              <li key={p.pool.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${out ? 'border-accent/50 bg-accent/[0.07]' : 'border-line bg-ink/[0.03]'}`}>
+                <AlertTriangle size={20} className="shrink-0 text-accent" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">
+                    Pool {p.name} {out ? `fora do range (${p.status === 'ABOVE' ? 'acima' : 'abaixo'})` : `perto da borda do range`}
+                  </div>
+                  <div className="text-[14px] text-muted [font-variant-numeric:tabular-nums]">
+                    {out
+                      ? `Está 100% em ${p.status === 'ABOVE' ? p.pool.tokenB.symbol : p.pool.tokenA.symbol} e não gera taxas. Considere retirar e reabrir com um range que inclua o preço atual.`
+                      : `O preço está a ${p.edgeDistancePct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% da borda. Se sair, a pool para de gerar taxas.`}
+                  </div>
+                </div>
+                <Button size="sm" onClick={() => onPool(p.pool.id)}>
+                  Ver pool
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
 

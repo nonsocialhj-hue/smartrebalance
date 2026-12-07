@@ -3,7 +3,9 @@ import type { PortfolioState } from '../types';
 import { createSampleState } from '../data/seed';
 import { storage } from '../services/storage';
 import { refreshPrices } from '../services/prices/priceService';
-import { setPrices } from '../engine/portfolio';
+import { setPrices, setTokenPrices } from '../engine/portfolio';
+import { poolTokensNeedingPrice } from '../engine/pools';
+import type { Asset } from '../types';
 import { reconcile } from '../engine/ledger';
 import { summarize } from '../engine/rebalance';
 
@@ -43,7 +45,21 @@ export function usePortfolio() {
     async (force = false): Promise<Result> => {
       const current = ref.current;
       if (current.simulation) return { ok: false, error: 'Simulação ativa: desfaça ou mantenha os preços simulados antes de atualizar.' };
-      const fetchable = current.assets.filter((a) => a.asset_class !== 'CASH');
+      // Tokens usados só em pools viram "ativos virtuais" (id tok:<coingecko-id>) para a mesma busca.
+      const poolTokens: Asset[] = poolTokensNeedingPrice(current).map((t) => ({
+        id: `tok:${t.provider_id.toLowerCase()}`,
+        symbol: t.symbol,
+        name: t.symbol,
+        asset_class: 'CRYPTO',
+        provider_id: t.provider_id,
+        quantity: 0,
+        avg_price: 0,
+        price: 0,
+        price_updated_at: null,
+        price_source: 'API',
+        target_weight: 0,
+      }));
+      const fetchable = [...current.assets.filter((a) => a.asset_class !== 'CASH'), ...poolTokens];
       if (fetchable.length === 0) return { ok: true };
 
       inflight.current?.abort();
@@ -65,9 +81,11 @@ export function usePortfolio() {
 
       run((s) => {
         if (s.simulation) return s; // usuário começou a simular enquanto buscava
-        const withPrices = res.quotes.length
-          ? setPrices(s, res.quotes.map((q) => ({ assetId: q.assetId, price: q.price, at: q.fetched_at })), 'API')
-          : s;
+        const assetQuotes = res.quotes.filter((q) => !q.assetId.startsWith('tok:'));
+        const tokenQuotes = res.quotes.filter((q) => q.assetId.startsWith('tok:'));
+        let withPrices = assetQuotes.length ? setPrices(s, assetQuotes.map((q) => ({ assetId: q.assetId, price: q.price, at: q.fetched_at })), 'API') : s;
+        if (tokenQuotes.length)
+          withPrices = setTokenPrices(withPrices, tokenQuotes.map((q) => ({ providerId: q.assetId.slice(4), price: q.price, at: q.fetched_at })), 'API');
         return {
           ...withPrices,
           priceStatus: {
@@ -83,7 +101,12 @@ export function usePortfolio() {
   );
 
   // Atualiza na abertura e periodicamente (pausa durante simulação).
-  const assetKey = state.assets.map((a) => `${a.id}:${a.provider_id}:${a.asset_class}`).join('|');
+  const assetKey =
+    state.assets.map((a) => `${a.id}:${a.provider_id}:${a.asset_class}`).join('|') +
+    '#' +
+    poolTokensNeedingPrice(state)
+      .map((t) => t.provider_id)
+      .join('|');
   useEffect(() => {
     if (!state.settings.autoRefreshPrices || state.simulation) return;
     void syncPrices(false);

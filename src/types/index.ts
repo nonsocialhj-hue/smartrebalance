@@ -39,7 +39,17 @@ export interface CashBalance {
  * ADJUST_CASH: fixa o saldo do caixa em `total_usd` (valor absoluto, ex.: saldo real da corretora).
  * ADJUST_POSITION: fixa a posição do ativo em `quantity` com preço médio `price` (valores absolutos).
  */
-export type TransactionType = 'BUY' | 'SELL' | 'DEPOSIT' | 'WITHDRAWAL' | 'ADJUST_CASH' | 'ADJUST_POSITION';
+export type TransactionType =
+  | 'BUY'
+  | 'SELL'
+  | 'DEPOSIT'
+  | 'WITHDRAWAL'
+  | 'ADJUST_CASH'
+  | 'ADJUST_POSITION'
+  | 'POOL_DEPOSIT'
+  | 'POOL_WITHDRAW'
+  | 'POOL_FEES'
+  | 'POOL_SYNC';
 export type TransactionOrigin = 'MANUAL' | 'REBALANCE';
 
 export interface Transaction {
@@ -58,7 +68,95 @@ export interface Transaction {
   linked_id?: string;
   /** Calculado no recálculo do histórico: quanto um ajuste somou (ou tirou) do capital investido. */
   contribution_delta?: number;
+  /** Eventos de pool. Quantidades e preços dos dois tokens no momento do evento. */
+  pool_id?: string;
+  amount_a?: number;
+  amount_b?: number;
+  price_a?: number;
+  price_b?: number;
+  /** POOL_WITHDRAW: % da liquidez retirada (0–100). */
+  pct?: number;
+  /** POOL_DEPOSIT: CASH (sai do caixa) · POOL_WITHDRAW/POOL_FEES: CASH (entra no caixa) ou REINVEST (taxas voltam para a pool). */
+  flow?: 'CASH' | 'REINVEST';
 }
+
+// ---------- Pools de liquidez concentrada ----------
+
+export type PoolProtocol = 'ORCA' | 'RAYDIUM' | 'METEORA' | 'UNISWAP' | 'OTHER';
+export type PoolNetwork = 'SOLANA' | 'ETHEREUM' | 'ARBITRUM' | 'BASE' | 'OTHER';
+
+export interface PoolToken {
+  symbol: string;
+  /** ID da CoinGecko para cotação automática. Stablecoins valem $ 1. */
+  provider_id: string;
+}
+
+export interface Pool {
+  id: string;
+  protocol: PoolProtocol;
+  network: PoolNetwork;
+  tokenA: PoolToken; // ex.: SOL
+  tokenB: PoolToken; // ex.: USDC
+  /** Faixa de preço de A cotado em B (ex.: SOL entre 120 e 200 USDC). */
+  range_lower: number;
+  range_upper: number;
+  fee_tier?: number | null; // % (ex.: 0,05)
+  status: 'OPEN' | 'CLOSED';
+  created_at: string;
+  closed_at?: string | null;
+  note?: string;
+  /** Taxas ainda não coletadas, informadas à mão a partir da DEX. */
+  pending_fees_usd?: number | null;
+  pending_fees_at?: string | null;
+  // ---- calculado pelo histórico (replay) ----
+  liquidity?: number;
+  hold_a?: number;
+  hold_b?: number;
+  deposited_usd?: number;
+  withdrawn_usd?: number;
+  fees_collected_usd?: number;
+  fees_reinvested_usd?: number;
+  first_deposit_at?: string | null;
+}
+
+export interface TokenPrice {
+  price: number;
+  updated_at: string | null;
+  source: PriceSource;
+}
+
+export interface PoolAnalysis {
+  pool: Pool;
+  name: string;
+  priceA: number;
+  priceB: number;
+  /** Preço de A em B (o que o range usa). */
+  ratio: number;
+  amountA: number;
+  amountB: number;
+  value: number;
+  status: 'IN' | 'BELOW' | 'ABOVE' | 'EMPTY';
+  /** Distância em % até a borda mais próxima (quando dentro do range). */
+  edgeDistancePct: number;
+  nearEdge: boolean;
+  shareA: number; // % do valor em A
+  deposited: number;
+  withdrawn: number;
+  netInvested: number;
+  feesCollected: number;
+  feesPending: number;
+  feesTotal: number;
+  /** Resultado total: valor + saques + taxas para o caixa + pendentes − depósitos. */
+  pnl: number;
+  pnlPct: number;
+  holdValue: number;
+  /** Perda impermanente (valor da posição − valor se tivesse só segurado), sem taxas. */
+  il: number;
+  ilPct: number;
+  days: number;
+  apr: number;
+}
+
 
 /**
  * CASH_FLOOR: caixa mínimo + vender lucro + comprar quedas (sem meta por moeda).
@@ -99,6 +197,9 @@ export interface PortfolioState {
   assets: Asset[];
   cash: CashBalance;
   transactions: Transaction[];
+  pools: Pool[];
+  /** Cotações de tokens usados só em pools (os demais vêm dos ativos). */
+  tokenPrices: Record<string, TokenPrice>;
   settings: Settings;
   priceStatus: PriceStatus;
   simulation: SimulationSnapshot | null;
@@ -178,4 +279,6 @@ export interface PortfolioSummary {
   targetsConsistent: boolean;
   /** true quando as metas não fecham 100% e o motor usa metas proporcionais. */
   usingEffectiveTargets: boolean;
+  pools: PoolAnalysis[];
+  poolsValue: number;
 }

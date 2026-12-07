@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Pencil } from 'lucide-react';
-import type { Transaction } from '../types';
+import type { Pool, Transaction } from '../types';
 import { dateTime, price, qty, usd } from '../utils/format';
 import { Card, SectionTitle } from './ui';
 
-type Filter = 'ALL' | 'TRADES' | 'MONEY';
+type Filter = 'ALL' | 'TRADES' | 'POOLS' | 'MONEY';
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'ALL', label: 'Tudo' },
   { id: 'TRADES', label: 'Compras e vendas' },
+  { id: 'POOLS', label: 'Pools' },
   { id: 'MONEY', label: 'Dinheiro e correções' },
 ];
 
@@ -18,11 +19,19 @@ const TYPE_LABEL: Record<Transaction['type'], string> = {
   WITHDRAWAL: 'Retirada',
   ADJUST_CASH: 'Correção do caixa',
   ADJUST_POSITION: 'Correção de posição',
+  POOL_DEPOSIT: 'Depósito na pool',
+  POOL_WITHDRAW: 'Retirada da pool',
+  POOL_FEES: 'Taxas da pool',
+  POOL_SYNC: 'Pool conferida',
 };
 
 const PAGE = 25;
 
-export function TransactionHistory({ transactions, onEdit }: { transactions: Transaction[]; onEdit: (t: Transaction) => void }) {
+export function TransactionHistory({ transactions, pools = [], onEdit }: { transactions: Transaction[]; pools?: Pool[]; onEdit: (t: Transaction) => void }) {
+  const poolName = (id?: string) => {
+    const p = pools.find((x) => x.id === id);
+    return p ? `${p.tokenA.symbol}/${p.tokenB.symbol}` : 'pool excluída';
+  };
   const [filter, setFilter] = useState<Filter>('ALL');
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(PAGE);
@@ -31,8 +40,10 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
     const term = q.trim().toUpperCase();
     return transactions.filter((t) => {
       const trade = t.type === 'BUY' || t.type === 'SELL';
+      const isPool = t.type.startsWith('POOL_');
       if (filter === 'TRADES' && !trade) return false;
-      if (filter === 'MONEY' && trade) return false;
+      if (filter === 'POOLS' && !isPool) return false;
+      if (filter === 'MONEY' && (trade || isPool)) return false;
       if (term && !(t.asset_symbol ?? '').includes(term) && !(t.note ?? '').toUpperCase().includes(term)) return false;
       return true;
     });
@@ -72,7 +83,9 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
       ) : (
         <ul className="divide-y divide-line">
           {rows.slice(0, limit).map((t) => {
-            const isIn = t.type === 'SELL' || t.type === 'DEPOSIT';
+            const isIn = t.type === 'SELL' || t.type === 'DEPOSIT' || t.type === 'POOL_WITHDRAW' || (t.type === 'POOL_FEES' && t.flow !== 'REINVEST');
+            const pool = t.type.startsWith('POOL_');
+            const p = pools.find((x) => x.id === t.pool_id);
             return (
               <li key={t.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 py-3">
                 <div>
@@ -80,6 +93,7 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
                     <span className="font-medium">
                       {TYPE_LABEL[t.type]}
                       {t.asset_symbol ? ` · ${t.asset_symbol}` : ''}
+                      {pool ? ` · ${poolName(t.pool_id)}` : ''}
                     </span>
                     {t.origin === 'REBALANCE' && (
                       <span className="rounded bg-sky/25 px-1.5 py-0.5 text-[12px] font-semibold text-ink">sugerido pelo app</span>
@@ -94,6 +108,13 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
                         {price(t.price)}
                       </span>
                     )}
+                    {pool && p && (
+                      <span className="tnum">
+                        {' '}
+                        · {qty(t.amount_a ?? 0)} {p.tokenA.symbol} + {qty(t.amount_b ?? 0)} {p.tokenB.symbol}
+                        {t.type === 'POOL_WITHDRAW' && t.pct != null ? ` (${t.pct.toLocaleString('pt-BR')}% da posição)` : ''}
+                      </span>
+                    )}
                     {t.note ? ` · ${t.note}` : ''}
                   </div>
                 </div>
@@ -106,6 +127,11 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
                           caixa fixado{t.contribution_delta != null && Math.abs(t.contribution_delta) >= 0.005 ? ` (${usd(t.contribution_delta, { signed: true })})` : ''}
                         </div>
                       </>
+                    ) : t.type === 'POOL_SYNC' || (t.type === 'POOL_FEES' && t.flow === 'REINVEST') ? (
+                      <>
+                        <div className="font-medium">{usd(t.total_usd)}</div>
+                        <div className="text-[12px] text-muted">{t.type === 'POOL_SYNC' ? 'valor conferido · sem efeito no caixa' : 'reinvestido na pool'}</div>
+                      </>
                     ) : t.type === 'ADJUST_POSITION' ? (
                       <>
                         <div className="font-medium">= {usd(t.total_usd)}</div>
@@ -114,7 +140,7 @@ export function TransactionHistory({ transactions, onEdit }: { transactions: Tra
                     ) : (
                       <>
                         <div className="font-medium">
-                          {t.type === 'BUY' || t.type === 'WITHDRAWAL' ? '−' : '+'}
+                          {t.type === 'BUY' || t.type === 'WITHDRAWAL' || t.type === 'POOL_DEPOSIT' ? '−' : '+'}
                           {usd(t.total_usd).replace('−', '')}
                         </div>
                         <div className="text-[12px] text-muted">{isIn ? 'entra no caixa' : 'sai do caixa'}</div>

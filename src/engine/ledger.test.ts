@@ -18,9 +18,10 @@ describe('livro-razão', () => {
   });
 
   it('ajuste de caixa fixa o saldo real e conta como aporte da diferença', () => {
-    const st = adjustCash(createSampleState(), 2750);
+    const before = createSampleState();
+    const st = adjustCash(before, 2750);
     expect(st.cash.amount).toBe(2750);
-    expect(summarize(st).netContributions).toBeCloseTo(10750, 6);
+    expect(summarize(st).netContributions).toBeCloseTo(summarize(before).netContributions + (2750 - before.cash.amount), 6);
   });
 
   it('editar o preço de uma compra antiga recalcula PM e caixa', () => {

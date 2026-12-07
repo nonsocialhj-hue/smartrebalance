@@ -50,6 +50,14 @@ Sem meta por moeda. Regras (configuráveis em Configurações → Regras):
 2. **Repor o caixa mínimo** (padrão 20%): se o caixa ficar abaixo, vende parte do lucro das moedas no positivo. Nunca sugere vender no prejuízo.
 3. **Comprar na queda** quando uma moeda cai Y% (padrão 10%) abaixo do preço médio ou da última compra: repõe o valor perdido, usando no máximo Z% (padrão 50%) do caixa por compra.
 
+## Pools de liquidez (`engine/pools.ts`, `engine/poolMath.ts`)
+
+Liquidez concentrada (Orca, Raydium, Meteora, Uniswap v3), lançada à mão com cotações automáticas:
+- Cadastro: par, range (preço de A em B), protocolo, rede, taxa e o primeiro depósito (do caixa ou dinheiro novo).
+- Eventos no histórico: depósito, retirada (% da posição), coleta de taxas (para o caixa ou reinvestidas) e "Conferir com a DEX" (recalibra a posição com as quantidades reais).
+- Métricas: valor atual e composição, status do range (no range, perto da borda, fora), taxas coletadas + pendentes, APR das taxas, resultado total e perda impermanente vs. só segurar.
+- O valor das pools conta como ativo na regra do caixa mínimo.
+
 ## Estratégia alternativa: Metas por moeda (`engine/rebalance.ts`)
 
 ## Regras do motor

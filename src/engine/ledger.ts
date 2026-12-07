@@ -1,4 +1,5 @@
-import type { Asset, PortfolioState, Transaction } from '../types';
+import type { Asset, Pool, PortfolioState, Transaction } from '../types';
+import { liquidityForValue } from './poolMath';
 import { dateTime, qty as fmtQty, usd, uid } from '../utils/format';
 
 /**
@@ -31,6 +32,20 @@ export function replay(state: PortfolioState, opts: { strict?: boolean } = {}): 
   const lastPrice = new Map<string, number>();
   const lastSell = new Map<string, number>();
   const lastBuy = new Map<string, number>();
+  interface PoolAcc {
+    L: number;
+    holdA: number;
+    holdB: number;
+    dep: number;
+    wd: number;
+    feesCash: number;
+    feesReinv: number;
+    first: string | null;
+  }
+  const poolDefs = new Map((state.pools ?? []).map((p) => [p.id, p]));
+  const pools = new Map<string, PoolAcc>();
+  const getPool = (id: string): PoolAcc =>
+    pools.get(id) ?? { L: 0, holdA: 0, holdB: 0, dep: 0, wd: 0, feesCash: 0, feesReinv: 0, first: null };
   let cash = 0;
   const out: Transaction[] = [];
 
@@ -97,6 +112,50 @@ export function replay(state: PortfolioState, opts: { strict?: boolean } = {}): 
         if (p > 0) lastPrice.set(sym, p);
         break;
       }
+      case 'POOL_DEPOSIT':
+      case 'POOL_WITHDRAW':
+      case 'POOL_FEES':
+      case 'POOL_SYNC': {
+        const def = t.pool_id ? poolDefs.get(t.pool_id) : undefined;
+        const a = Math.max(0, t.amount_a ?? 0);
+        const b = Math.max(0, t.amount_b ?? 0);
+        const pa = Math.max(0, t.price_a ?? 0);
+        const pb = Math.max(0, t.price_b ?? 0);
+        const total = a * pa + b * pb;
+        if (t.type !== 'POOL_WITHDRAW') t.total_usd = total;
+        if (!def) break; // pool excluída: evento ignorado
+        const acc = { ...getPool(def.id) };
+        if (t.type === 'POOL_DEPOSIT') {
+          acc.L += liquidityForValue(total, pa, pb, def.range_lower, def.range_upper);
+          acc.holdA += a;
+          acc.holdB += b;
+          acc.dep += total;
+          acc.first = acc.first ?? t.date;
+          cash -= total;
+          if (cash < -CASH_EPS) fail(t, `Caixa insuficiente para depositar na pool: faltariam ${usd(-cash)}`);
+        } else if (t.type === 'POOL_WITHDRAW') {
+          const k = Math.min(100, Math.max(0, t.pct ?? 100)) / 100;
+          acc.L *= 1 - k;
+          acc.holdA *= 1 - k;
+          acc.holdB *= 1 - k;
+          t.total_usd = total;
+          acc.wd += total;
+          cash += total;
+        } else if (t.type === 'POOL_FEES') {
+          if (t.flow === 'REINVEST') {
+            acc.L += liquidityForValue(total, pa, pb, def.range_lower, def.range_upper);
+            acc.feesReinv += total;
+          } else {
+            acc.feesCash += total;
+            cash += total;
+          }
+        } else {
+          // POOL_SYNC: calibra a liquidez com as quantidades reais vistas na DEX.
+          acc.L = liquidityForValue(total, pa, pb, def.range_lower, def.range_upper);
+        }
+        pools.set(def.id, acc);
+        break;
+      }
     }
     out.push(t);
   }
@@ -125,7 +184,28 @@ export function replay(state: PortfolioState, opts: { strict?: boolean } = {}): 
     });
   }
 
-  return { ...state, assets, cash: { ...state.cash, amount: Math.abs(cash) < 1e-9 ? 0 : cash }, transactions: out.reverse() };
+  const poolsOut: Pool[] = (state.pools ?? []).map((p) => {
+    const acc = getPool(p.id);
+    return {
+      ...p,
+      liquidity: acc.L,
+      hold_a: acc.holdA,
+      hold_b: acc.holdB,
+      deposited_usd: acc.dep,
+      withdrawn_usd: acc.wd,
+      fees_collected_usd: acc.feesCash,
+      fees_reinvested_usd: acc.feesReinv,
+      first_deposit_at: acc.first,
+    };
+  });
+
+  return {
+    ...state,
+    assets,
+    pools: poolsOut,
+    cash: { ...state.cash, amount: Math.abs(cash) < 1e-9 ? 0 : cash },
+    transactions: out.reverse(),
+  };
 }
 
 /**
@@ -184,6 +264,11 @@ export interface TransactionPatch {
   price?: number;
   total_usd?: number;
   note?: string;
+  amount_a?: number;
+  amount_b?: number;
+  price_a?: number;
+  price_b?: number;
+  pct?: number;
 }
 
 export function editTransaction(state: PortfolioState, id: string, patch: TransactionPatch): PortfolioState {
@@ -200,7 +285,10 @@ export function editTransaction(state: PortfolioState, id: string, patch: Transa
   const transactions = state.transactions.map((x) => {
     if (x.id === id) return updated;
     // Aporte vinculado a uma compra "Novo aporte": acompanha valor e data da compra.
-    if (t.type === 'BUY' && x.linked_id === id) return { ...x, total_usd: updated.total_usd, date: updated.date };
+    if (x.linked_id === id && (t.type === 'BUY' || t.type === 'SELL' || t.type === 'POOL_DEPOSIT' || t.type === 'POOL_WITHDRAW')) {
+      const tot = t.type === 'BUY' || t.type === 'SELL' ? updated.total_usd : (updated.amount_a ?? 0) * (updated.price_a ?? 0) + (updated.amount_b ?? 0) * (updated.price_b ?? 0);
+      return { ...x, total_usd: tot, date: updated.date };
+    }
     return x;
   });
   return replay({ ...state, transactions });
@@ -209,7 +297,7 @@ export function editTransaction(state: PortfolioState, id: string, patch: Transa
 export function deleteTransaction(state: PortfolioState, id: string): PortfolioState {
   const t = state.transactions.find((x) => x.id === id);
   if (!t) throw new Error('Transação não encontrada.');
-  const transactions = state.transactions.filter((x) => x.id !== id && !(t.type === 'BUY' && x.linked_id === id));
+  const transactions = state.transactions.filter((x) => x.id !== id && x.linked_id !== id);
   return replay({ ...state, transactions });
 }
 

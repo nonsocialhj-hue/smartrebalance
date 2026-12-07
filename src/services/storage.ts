@@ -114,12 +114,14 @@ export function parseBackup(raw: string): PortfolioState {
     version: 1,
     assets,
     cash: { symbol: isStr(cash.symbol) ? cash.symbol : 'USDC', amount: cash.amount },
+    pools: Array.isArray(st.pools) ? (st.pools as PortfolioState['pools']).filter((p) => p && isStr(p.id) && p.tokenA && p.tokenB && isNum(p.range_lower) && isNum(p.range_upper)) : [],
+    tokenPrices: st.tokenPrices && typeof st.tokenPrices === 'object' ? (st.tokenPrices as PortfolioState['tokenPrices']) : {},
     transactions: transactions.filter(
       (t) =>
         t &&
         isStr(t.id) &&
         isStr(t.date) &&
-        ['BUY', 'SELL', 'DEPOSIT', 'WITHDRAWAL', 'ADJUST_CASH', 'ADJUST_POSITION'].includes(t.type) &&
+        ['BUY', 'SELL', 'DEPOSIT', 'WITHDRAWAL', 'ADJUST_CASH', 'ADJUST_POSITION', 'POOL_DEPOSIT', 'POOL_WITHDRAW', 'POOL_FEES', 'POOL_SYNC'].includes(t.type) &&
         isNum(t.total_usd),
     ),
     settings: {

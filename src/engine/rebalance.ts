@@ -1,5 +1,6 @@
 import type {
   Asset,
+  PoolAnalysis,
   CashAnalysis,
   PortfolioState,
   PortfolioSummary,
@@ -8,6 +9,7 @@ import type {
 } from '../types';
 import { pct, qty as fmtQty, usd } from '../utils/format';
 import { analyzeCashFloor, buildCashFloorSuggestions } from './cashFloor';
+import { analyzePools } from './pools';
 
 /**
  * Motor de rebalanceamento — funções puras, sem dependência de UI, de rede
@@ -42,10 +44,17 @@ export function effectiveTargets(assets: Asset[], cashTarget: number): { targets
   return { targets, adjusted };
 }
 
-export function analyzePositions(state: PortfolioState): { total: number; positions: PositionAnalysis[]; adjusted: boolean } {
+/** Valor das pools abertas (posição + taxas pendentes). */
+export function poolsValue(state: PortfolioState, pools: PoolAnalysis[] = analyzePools(state)): number {
+  return pools.filter((p) => p.pool.status === 'OPEN').reduce((s, p) => s + p.value + p.feesPending, 0);
+}
+
+export function analyzePositions(state: PortfolioState, pools?: PoolAnalysis[]): { total: number; positions: PositionAnalysis[]; adjusted: boolean } {
   const { assets, cash, settings } = state;
   const assetsValue = assets.reduce((s, a) => s + positionValue(a), 0);
-  const total = assetsValue + cash.amount;
+  // Na estratégia "caixa mínimo", pools contam como ativo no patrimônio (e na regra dos 20%).
+  // Em "metas por moeda", as metas valem só para moedas + caixa; as pools ficam fora do cálculo de pesos.
+  const total = assetsValue + cash.amount + (settings.strategy === 'CASH_FLOOR' ? poolsValue(state, pools) : 0);
   const { targets, adjusted } = effectiveTargets(assets, settings.cashTarget);
   const positions = assets.map<PositionAnalysis>((asset) => {
     const value = positionValue(asset);
@@ -295,23 +304,27 @@ export function analyzeCash(state: PortfolioState, total: number): CashAnalysis 
 }
 
 export function summarize(state: PortfolioState): PortfolioSummary {
-  const { total, positions, adjusted } = analyzePositions(state);
-  const assetsValue = total - state.cash.amount;
+  const pools = analyzePools(state);
+  const pv = poolsValue(state, pools);
+  const { total, positions, adjusted } = analyzePositions(state, pools);
+  const totalEquity = state.assets.reduce((s, a) => s + positionValue(a), 0) + state.cash.amount + pv;
+  const assetsValue = totalEquity - state.cash.amount;
   const unrealizedPnl = positions.reduce((s, p) => s + p.pnl, 0);
   const realizedPnl = state.transactions.reduce((s, t) => s + (t.realized_pnl ?? 0), 0);
   const deposits = state.transactions.filter((t) => t.type === 'DEPOSIT').reduce((s, t) => s + t.total_usd, 0);
   const withdrawals = state.transactions.filter((t) => t.type === 'WITHDRAWAL').reduce((s, t) => s + t.total_usd, 0);
   const adjustments = state.transactions.reduce((s, t) => s + (t.contribution_delta ?? 0), 0);
   const netContributions = deposits - withdrawals + adjustments;
-  const totalPnl = unrealizedPnl + realizedPnl;
+  // Resultado geral = patrimônio − capital colocado (inclui pools e taxas). Sem histórico de aportes, usa só as moedas.
+  const totalPnl = netContributions > EPS ? totalEquity - netContributions : unrealizedPnl + realizedPnl;
   const base = netContributions > EPS ? netContributions : positions.reduce((s, p) => s + p.asset.quantity * p.asset.avg_price, 0) + state.cash.amount;
   const assetsTargetWeight = state.assets.reduce((s, a) => s + a.target_weight, 0);
   const targetsSum = assetsTargetWeight + state.settings.cashTarget;
 
   return {
-    totalEquity: total,
+    totalEquity,
     assetsValue,
-    assetsWeight: total > EPS ? (assetsValue / total) * 100 : 0,
+    assetsWeight: totalEquity > EPS ? (assetsValue / totalEquity) * 100 : 0,
     assetsTargetWeight,
     cash: analyzeCash(state, total),
     unrealizedPnl,
@@ -324,6 +337,8 @@ export function summarize(state: PortfolioState): PortfolioSummary {
     targetsSum,
     targetsConsistent: state.settings.strategy === 'CASH_FLOOR' || Math.abs(targetsSum - 100) < 0.01,
     usingEffectiveTargets: state.settings.strategy === 'TARGETS' && adjusted,
+    pools,
+    poolsValue: pv,
   };
 }
 
